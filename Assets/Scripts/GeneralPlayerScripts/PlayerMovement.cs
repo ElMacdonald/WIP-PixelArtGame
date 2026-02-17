@@ -60,6 +60,23 @@ public class PlayerMovement : MonoBehaviour
     InputDevice gamepad;
     public bool stageSelectionHappening = false;
 
+    
+    [Header("Wavedash Settings")]
+    // How fast the horizontal slide is when you land from an aerial dash
+    [SerializeField] private float wavedashSlideSpeed = 22f;
+    // How quickly the wavedash slide friction slows you to a stop (higher = faster stop)
+    [SerializeField] private float wavedashFriction = 18f;
+    // Window in seconds after landing where the wavedash boost is applied
+    [SerializeField] private float wavedashLandingWindow = 0.1f;
+
+    // Tracks whether a dash was started while airborne (to know whether to wavedash on land)
+    private bool isAerialDashing = false;
+
+    private float dashDirectionX = 1f;
+
+    private bool isWavedashing = false;
+    // ────────────────────────────────────────────────────────────────────────────
+
     [Header("Sound FXs")]
     public AudioClip dashFX;
     public AudioClip jumpFX;
@@ -70,7 +87,6 @@ public class PlayerMovement : MonoBehaviour
     public AudioClip parryHitFX;
     public AudioSource audioSource;
 
-    // Start is called before the first frame update
     public virtual void Start()
     {
         rb = GetComponent<Rigidbody2D>();
@@ -86,7 +102,6 @@ public class PlayerMovement : MonoBehaviour
     public void OnDash(InputAction.CallbackContext context)
     {
         dashed = context.action.triggered;
-
     }
 
     public void OnParry(InputAction.CallbackContext context)
@@ -109,7 +124,6 @@ public class PlayerMovement : MonoBehaviour
         aim = context.ReadValue<Vector2>();
     }
 
-    // Update is called once per frame
     public virtual void Update()
     {
         if (scoreTracker == null)
@@ -138,7 +152,7 @@ public class PlayerMovement : MonoBehaviour
         }
         else if (!flashComplete && iFrames)
         {
-
+           
         }
         else
         {
@@ -155,8 +169,7 @@ public class PlayerMovement : MonoBehaviour
                 changeCollider();
             }
             currentAnim = anim.GetCurrentAnimatorStateInfo(0).shortNameHash;
-            //Debug.Log(screenPos.x);
-            //controls horizontal movement, moves at a constant speed
+
             float inputX = inputMovement.x;
             if (inputX != 0)
             {
@@ -165,36 +178,36 @@ public class PlayerMovement : MonoBehaviour
             else
             {
                 anim.SetBool("Running", false);
-
             }
-            if (inputX < 0 && aim == Vector2.zero)
+
+           
+            if (!isWavedashing)
             {
-                this.gameObject.transform.localScale = new Vector3(-1f, 1f, 1f);
-            }
-            else if (inputX > 0 && aim == Vector2.zero)
-            {
-                this.gameObject.transform.localScale = new Vector3(1f, 1f, 1f);
-            }
-            transform.position += transform.right * inputX * MoveSpeed * Time.deltaTime;
+                if (inputX < 0 && aim == Vector2.zero)
+                    this.gameObject.transform.localScale = new Vector3(-1f, 1f, 1f);
+                else if (inputX > 0 && aim == Vector2.zero)
+                    this.gameObject.transform.localScale = new Vector3(1f, 1f, 1f);
 
+                transform.position += transform.right * inputX * MoveSpeed * Time.deltaTime;
+            }
+           
 
-            //controls jumping, uses an impulse force to give the feeling of a jump
             float inputY = inputMovement.y;
-            if (rb.velocity.y == 0 && dashOnCooldown == false && canJump == true)
+            if (rb.linearVelocity.y == 0 && dashOnCooldown == false && canJump == true)
             {
                 canDash = true;
                 anim.SetBool("Falling", false);
             }
-            if (rb.velocity.y == 0 && jump && canJump == true)
+            if (rb.linearVelocity.y == 0 && jump && canJump == true)
             {
                 audioSource.PlayOneShot(jumpFX);
                 rb.AddForce(transform.up * JumpSpeed, ForceMode2D.Impulse);
             }
-            if (rb.velocity.y < -20f)
+            if (rb.linearVelocity.y < -20f)
             {
-                rb.velocity = new Vector2(rb.velocity.x, -20f);
+                rb.linearVelocity = new Vector2(rb.linearVelocity.x, -20f);
             }
-            if (rb.velocity.y < -0.05f || rb.velocity.y > 0.05f)
+            if (rb.linearVelocity.y < -0.05f || rb.linearVelocity.y > 0.05f)
             {
                 anim.SetBool("Falling", true);
             }
@@ -205,6 +218,7 @@ public class PlayerMovement : MonoBehaviour
                 changeCollider();
             }
         }
+
         if (hp <= 0 && !stageSelectionHappening)
         {
             audioSource.PlayOneShot(deathFX);
@@ -216,16 +230,14 @@ public class PlayerMovement : MonoBehaviour
             if (this.gameObject.GetComponent<Rattles>() != null)
             {
                 scoreTracker.PhantomPoint();
-                //this.gameObject.GetComponent<PlayerInput>().enabled = false;
             }
             else
             {
                 scoreTracker.RattlesPoint();
-                //this.gameObject.GetComponent<PlayerInput>().enabled = false;
             }
             if (scoreTracker.player1Score >= scoreTracker.firstTo || scoreTracker.player2Score >= scoreTracker.firstTo)
             {
-
+                // game over
             }
             else
             {
@@ -238,10 +250,12 @@ public class PlayerMovement : MonoBehaviour
             }
             this.enabled = false;
         }
+
         if (parry && parriesUsed < 1 && !isParrying)
         {
             StartCoroutine(Parry());
         }
+
         if (iFrames && !hit)
         {
             iFramesLength -= Time.deltaTime;
@@ -266,6 +280,7 @@ public class PlayerMovement : MonoBehaviour
             flashComplete = false;
         }
     }
+
     private void LateUpdate()
     {
         jump = false;
@@ -273,69 +288,152 @@ public class PlayerMovement : MonoBehaviour
         activeAbility = false;
         parry = false;
     }
+
+    
+    private void OnCollisionEnter2D(Collision2D collision)
+    {
+        if (!isAerialDashing) return;
+
+        foreach (ContactPoint2D contact in collision.contacts)
+        {
+            if (contact.normal.y > 0.5f)
+            {
+                isAerialDashing = false;
+                StopCoroutine(nameof(Dash));          // cut the aerial dash short
+                rb.gravityScale = 1f;                 // restore gravity immediately
+                dashOnCooldown = false;
+                StartCoroutine(WavedashSlide());
+                break;
+            }
+        }
+    }
+    
+
     IEnumerator Dash()
     {
         audioSource.PlayOneShot(dashFX);
-        dashOnCooldown = true;
         playerDashSprite.color = Color.grey;
-        float inputX = inputMovement.x;
-        float inputY = inputMovement.y;
-        if (cupheadDash == false)
+
+       
+        Vector2 dashDirection = inputMovement;
+
+        
+        if (dashDirection.magnitude < 0.2f)
+            dashDirection = transform.localScale.x > 0 ? Vector2.right : Vector2.left;
+
+        dashDirection.Normalize();
+
+
+        dashDirectionX = dashDirection.x >= 0 ? 1f : -1f;
+
+        
+        if (Mathf.Abs(dashDirection.x) > 0.1f)
+            transform.localScale = new Vector3(dashDirectionX, 1f, 1f);
+      
+
+        rb.linearVelocity = Vector2.zero;
+        float originalGravity = rb.gravityScale;
+        rb.gravityScale = 0f;
+        canDash = false;
+
+        bool airborne = !IsGrounded();
+
+        isAerialDashing = airborne && dashDirection.y <= 0f;
+
+        if (!cupheadDash)
         {
-            if (inputX > 0)
+            float timer = 0f;
+            while (timer < dashTime)
             {
-                rb.velocity = new Vector2(horizontalDash, rb.velocity.y);
+                if (airborne)
+                {
+                   
+                    rb.linearVelocity = new Vector2(
+                        dashDirection.x * horizontalDash,
+                        dashDirection.y * verticalDash
+                    );
+
+                }
+                else
+                {
+                    
+                    rb.linearVelocity = new Vector2(dashDirection.x * horizontalDash, dashDirection.y * verticalDash);
+                }
+
+                timer += Time.deltaTime;
+
+               
+                if (airborne && rb.linearVelocity.y <= 0 && IsGrounded())
+                {
+                    isAerialDashing = false;
+
+                    StartCoroutine(WavedashSlide());
+                    break;
+                }
+
+                yield return null;
             }
-            else if (inputX < 0)
-            {
-                rb.velocity = new Vector2(horizontalDash * -1, rb.velocity.y);
-            }
-            if (inputY > 0)
-            {
-                rb.velocity = new Vector2(rb.velocity.x, verticalDash);
-            }
-            else if (inputY < 0)
-            {
-                rb.velocity = new Vector2(rb.velocity.x, verticalDash * -1);
-            }
-            canDash = false;
-            yield return new WaitForSeconds(0.75f);
+
+            rb.gravityScale = originalGravity;
+            isAerialDashing = false;
             dashOnCooldown = false;
         }
-        else if (cupheadDash == true)
+        else
         {
-            GameObject decoy = Instantiate(phantomDissolve, this.transform.position, Quaternion.identity);
-            this.gameObject.GetComponent<SpriteRenderer>().enabled = false;
-            guns.active = false;
+            GameObject decoy = Instantiate(phantomDissolve, transform.position, Quaternion.identity);
+            GetComponent<SpriteRenderer>().enabled = false;
+            guns.SetActive(false);
             iFrames = true;
-            if (inputX > 0)
-            {
-                rb.velocity = new Vector2(horizontalDash, rb.velocity.y);
-            }
-            else if (inputX < 0)
-            {
-                rb.velocity = new Vector2(horizontalDash * -1, rb.velocity.y);
-            }
-            if (inputY > 0)
-            {
-                rb.velocity = new Vector2(rb.velocity.x, verticalDash);
-            }
-            else if (inputY < 0)
-            {
-                rb.velocity = new Vector2(rb.velocity.x, verticalDash * -1);
-            }
-            canDash = false;
+
+            rb.linearVelocity = new Vector2(
+                dashDirection.x * horizontalDash,
+                dashDirection.y * verticalDash
+            );
+
             yield return new WaitForSeconds(0.3f);
+
             iFrames = false;
-            this.gameObject.GetComponent<SpriteRenderer>().enabled = true;
-            guns.active = true;
-            yield return new WaitForSeconds(0.2f);
-            yield return new WaitForSeconds(0.25f);
+            isAerialDashing = false;
+            GetComponent<SpriteRenderer>().enabled = true;
+            guns.SetActive(true);
+            rb.gravityScale = originalGravity;
+
+            yield return new WaitForSeconds(0.45f);
+
             Destroy(decoy);
             dashOnCooldown = false;
+            // ─────────────────────────────────────────────────────────────────────
+        }
+    }
 
+    
+    IEnumerator WavedashSlide()
+    {
+        isWavedashing = true;
+        anim.SetBool("Running", true); // keep running anim during slide for feedback
+
+        // Give the burst of horizontal speed
+        rb.linearVelocity = new Vector2(dashDirectionX * wavedashSlideSpeed, 0f);
+
+        // Bleed the speed off smoothly using MoveTowards each frame
+        while (Mathf.Abs(rb.linearVelocity.x) > 0.1f && IsGrounded())
+        {
+            float newX = Mathf.MoveTowards(rb.linearVelocity.x, 0f, wavedashFriction * Time.deltaTime);
+            rb.linearVelocity = new Vector2(newX, rb.linearVelocity.y);
+            yield return null;
         }
 
+        // Clean stop player retakes full control
+        rb.linearVelocity = new Vector2(0f, rb.linearVelocity.y);
+        isWavedashing = false;
+        anim.SetBool("Running", false);
+    }
+    
+
+    bool IsGrounded()
+    {
+        return rb.linearVelocity.y == 0;
+        
     }
 
     public void changeCollider()
@@ -384,7 +482,7 @@ public class PlayerMovement : MonoBehaviour
         bool running = true;
         while (running)
         {
-
+            
         }
     }
 
@@ -400,7 +498,7 @@ public class PlayerMovement : MonoBehaviour
         yield return new WaitForSeconds(10f);
         if (controller != null)
         {
-            //controller.SetMotorSpeeds(0f, 0f);
+            // controller.SetMotorSpeeds(0f, 0f);
         }
     }
 

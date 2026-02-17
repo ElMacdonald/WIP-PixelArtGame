@@ -42,8 +42,9 @@ public class Weapon : MonoBehaviour
 
     public virtual void OnTriggerEnter2D(Collider2D collision)
     {
+        PlayerMovement pm = collision.gameObject.GetComponent<PlayerMovement>();
         Debug.Log("Collided");
-        if (isAttacking && collision.gameObject.GetComponent<PlayerMovement>() != null)
+        if (isAttacking && pm != null)
         {
             Debug.Log("Hit");
             if (!collision.gameObject.GetComponent<PlayerMovement>().iFrames && !collision.gameObject.GetComponent<PlayerMovement>().isParrying && collision.gameObject.GetComponent<PlayerMovement>().hp>0)
